@@ -3,6 +3,9 @@ import express from "express";
 import cors from "cors";
 import jwt from "jsonwebtoken";
 import { verifyToken } from "./middleware/auth.js";
+import { createServer } from "http";
+import { Server } from "socket.io";
+import { randomUUID } from "crypto";
 
 const app = express();
 app.use(cors({ origin: "http://localhost:5173", credentials: true }));
@@ -52,9 +55,68 @@ app.get("/api/me", verifyToken, (req, res) => res.json({ user: req.user }));
    5. Replace app.listen below with httpServer.listen so Socket.io actually starts.
    ===================================================================== */
 
+// Task 1: Create an HTTP server and attach Socket.io.
+const httpServer = createServer(app);
+
+const io = new Server(httpServer, {
+  cors: {
+    origin: "http://localhost:5173",
+    credentials: true,
+  },
+});
+
+// Task 2: Authenticate Socket.io connections using JWT.
+io.use((socket, next) => {
+  const token = socket.handshake.auth?.token;
+
+  if (!token) {
+    return next(new Error("Authentication error: token missing"));
+  }
+
+  try {
+    const decoded = jwt.verify(token, process.env.JWT_SECRET);
+
+    socket.data.user = decoded;
+
+    next();
+  } catch (error) {
+    next(new Error("Authentication error: invalid token"));
+  }
+});
+
+// Task 3: Handle room joining and live chat messages.
+io.on("connection", (socket) => {
+  console.log(`Socket connected: ${socket.data.user.name}`);
+
+  // Join the requested chat room.
+  socket.on("room:join", (roomId) => {
+    socket.join(roomId);
+    console.log(`${socket.data.user.name} joined room: ${roomId}`);
+  });
+
+  // Receive and broadcast chat messages.
+  socket.on("chat:message", ({ roomId, text }) => {
+    const message = {
+      id: randomUUID(),
+      text,
+      user: socket.data.user,
+      timestamp: new Date().toISOString(),
+    };
+
+    // Broadcast to everyone in the room, including the sender.
+    io.to(roomId).emit("chat:message", message);
+  });
+
+  socket.on("disconnect", () => {
+    console.log(`Socket disconnected: ${socket.data.user.name}`);
+  });
+});
+
 const PORT = process.env.PORT ?? 3001;
-app.listen(PORT, () => {
+
+// Task 4: Start the HTTP server instead of app.listen().
+httpServer.listen(PORT, () => {
   console.log(`Server on http://localhost:${PORT}`);
   console.log("  POST /auth/login");
-  console.log("  Socket.io: NOT set up yet - that is your job.");
+  console.log("  Socket.io: running");
 });
